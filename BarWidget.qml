@@ -34,9 +34,24 @@ BarWidget {
   // prayer-times.json is rewritten wholesale by prayer-fetch.sh, so a
   // preference stored in there would be lost on the next refresh.
   readonly property string settingsPath: Quickshell.env("HOME") + "/.local/state/omarchy/settings/prayer-alerts.json"
-  readonly property string soundPath: "/usr/share/sounds/freedesktop/stereo/bell.oga"
   property bool alertsEnabled: true
-  property bool soundEnabled: true
+  // One of Model.SOUNDS' values: an adhan, the chime, or "off".
+  property string sound: Model.DEFAULT_SOUND
+  property bool fajrAdhan: true
+  readonly property string alertScript: root.pluginPath("prayer-alert.sh")
+  readonly property string adhanScript: root.pluginPath("prayer-adhan.sh")
+  // Where prayer-adhan.sh puts the recordings; kept in step with its
+  // sounds_dir. Outside the plugin, so updates and reinstalls keep them.
+  readonly property string adhanDir: (Quickshell.env("XDG_DATA_HOME") || (Quickshell.env("HOME") + "/.local/share"))
+    + "/omarchy-prayer-times/sounds"
+  // Whether the recordings are on disk; checked at startup, when the popup
+  // opens, and after a download this widget started.
+  property bool adhanInstalled: false
+  property bool adhanDownloading: false
+  // True while a preview or adhan this widget started may still be playing,
+  // so the popup can offer to stop it. Cleared by the stop button; an adhan
+  // that runs out on its own leaves it set, and stop is then harmless.
+  property bool soundMaybePlaying: false
 
   // Asr per the Hanafi madhhab (shadow twice the object's length) instead of
   // the standard one (shadow equal to it), which puts Asr roughly an hour
@@ -186,11 +201,54 @@ BarWidget {
     geocodeProc.running = true
   }
 
+  // Files shipped with the plugin, wherever it is installed.
+  function pluginPath(rel) {
+    if (!rel || rel.charAt(0) === "/") return rel
+    return decodeURIComponent(Qt.resolvedUrl(rel).toString().replace(/^file:\/\//, ""))
+  }
+
+  // Model.soundFile's answer as a path: the chime is already absolute, an
+  // adhan lives with the downloaded recordings.
+  function soundPath(rel) {
+    if (!rel || rel.charAt(0) === "/") return rel
+    return root.adhanDir + "/" + rel
+  }
+
+  function checkAdhan() {
+    if (!adhanStatusProc.running) adhanStatusProc.running = true
+  }
+
+  function downloadAdhan() {
+    if (root.adhanDownloading) return
+    root.adhanDownloading = true
+    adhanInstallProc.running = true
+  }
+
+  function previewSound(value) {
+    if (Model.isAdhan(value) && !root.adhanInstalled) {
+      root.downloadAdhan()
+      return
+    }
+    var file = root.soundPath(Model.soundFile(value, "Dhuhr", false))
+    if (!file) {
+      root.stopSound()
+      return
+    }
+    Quickshell.execDetached(["bash", root.alertScript, "preview", file])
+    root.soundMaybePlaying = true
+  }
+
+  function stopSound() {
+    Quickshell.execDetached(["bash", root.alertScript, "stop"])
+    root.soundMaybePlaying = false
+  }
+
   function loadSettings(raw) {
     if (root.settingsLoaded) return
     var settings = Model.parseSettings(raw)
     root.alertsEnabled = settings.alerts
-    root.soundEnabled = settings.sound
+    root.sound = settings.sound
+    root.fajrAdhan = settings.fajrAdhan
     root.showCountdown = settings.countdown
     root.hanafiAsr = settings.hanafiAsr
     root.markSettingsReady()
@@ -201,30 +259,28 @@ BarWidget {
     // made in that first moment from being overwritten by the load that
     // lands after it.
     settingsFile.setText(JSON.stringify({
-      version: 4,
+      version: 5,
       alerts: root.alertsEnabled,
-      sound: root.soundEnabled,
+      sound: root.sound,
+      fajrAdhan: root.fajrAdhan,
       countdown: root.showCountdown,
       hanafiAsr: root.hanafiAsr
     }, null, 2) + "\n")
     root.markSettingsReady()
   }
 
-  // Normal urgency: the shell floors it at 8s and gives it the regular
-  // accent. Low urgency would allow a 5s toast, but it also renders in the
-  // dim "unimportant" tier — too easy to miss, which is the whole point of
-  // the alert. Critical is the other extreme: it never auto-dismisses.
+  // prayer-alert.sh toasts and plays; an adhan not yet downloaded plays the
+  // chime instead. Every monitor's copy of the widget gets
+  // here for the same prayer; the script lets only the first one through.
+  // Detached, so an adhan keeps playing (and its toast keeps listening for
+  // the stop button) across a refresh or shell reload.
   function notifyPrayer(prayer) {
     if (!prayer) return
-    notifyProc.running = false
-    notifyProc.command = ["notify-send", "-a", "Prayer times", "-u", "normal",
-      prayer.name, "It's time for " + prayer.name + " · " + Model.formatTime12(prayer.time)]
-    notifyProc.running = true
-    if (root.soundEnabled) {
-      soundProc.running = false
-      soundProc.command = ["paplay", root.soundPath]
-      soundProc.running = true
-    }
+    var file = root.soundPath(Model.soundFile(root.sound, prayer.name, root.fajrAdhan))
+    Quickshell.execDetached(["bash", root.alertScript, "alert", Model.prayerKey(prayer),
+      prayer.name, "It's time for " + prayer.name + " · " + Model.formatTime12(prayer.time),
+      file, Model.isAdhan(root.sound) ? "Stop adhan" : "", Model.CHIME_PATH])
+    if (file) root.soundMaybePlaying = true
   }
 
   function checkPrayerArrived() {
@@ -250,7 +306,33 @@ BarWidget {
     root.lastError = ""
   }
 
-  Component.onCompleted: refresh()
+  // The download offer is a one-time toast; prayer-adhan.sh remembers the
+  // answer and keeps it to one toast across monitors.
+  Component.onCompleted: {
+    refresh()
+    checkAdhan()
+    Quickshell.execDetached(["bash", root.adhanScript, "offer"])
+  }
+
+  onPopupOpenChanged: if (popupOpen) checkAdhan()
+
+  Process {
+    id: adhanStatusProc
+    command: ["bash", root.adhanScript, "status"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.adhanInstalled = text.trim() === "installed"
+    }
+  }
+
+  Process {
+    id: adhanInstallProc
+    command: ["bash", root.adhanScript, "install"]
+    onExited: {
+      root.adhanDownloading = false
+      root.checkAdhan()
+    }
+  }
 
   FileView {
     id: cacheFile
@@ -285,8 +367,6 @@ BarWidget {
     onExited: if (root.refetchQueued) Qt.callLater(root.refresh)
   }
 
-  Process { id: notifyProc }
-  Process { id: soundProc }
 
   // Polls for a prayer whose time just landed. The window is wider than the
   // interval so a missed tick (suspend, clock jump) still alerts; the
@@ -646,20 +726,66 @@ BarWidget {
         }
 
         // Hidden when alerts are off: the sound only ever plays alongside a
-        // toast, so on its own the switch would control nothing.
-        Toggle {
+        // toast, so on its own the picker would control nothing. Picking a
+        // sound plays it, so the choice is made by ear.
+        Dropdown {
           visible: root.alertsEnabled
           width: parent.width
           label: "Sound"
-          description: root.soundEnabled ? "Chime with the toast" : "Silent"
-          checked: root.soundEnabled
+          value: root.sound
+          options: Model.SOUNDS
+          foreground: root.bar.foreground
+          fontFamily: root.bar.fontFamily
+          onChanged: function(value) {
+            root.sound = value
+            root.saveSettings()
+            root.previewSound(value)
+          }
+        }
+
+        // The adhan is picked but not on disk yet: say why the chime will
+        // play, and offer the download right here.
+        Text {
+          visible: root.alertsEnabled && Model.isAdhan(root.sound) && !root.adhanInstalled
+          text: root.adhanDownloading
+            ? "Downloading the adhan…"
+            : "Not downloaded yet, the chime plays meanwhile. Click to download (2.6 MB)"
+          color: root.bar.urgent
+          font.family: root.bar.fontFamily
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.WordWrap
+          width: parent.width
+
+          MouseArea {
+            anchors.fill: parent
+            enabled: !root.adhanDownloading
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.downloadAdhan()
+          }
+        }
+
+        Toggle {
+          visible: root.alertsEnabled && Model.isAdhan(root.sound)
+          width: parent.width
+          label: "Fajr adhan"
+          description: root.fajrAdhan ? "Fajr's own adhan at dawn" : "Same adhan for all five"
+          checked: root.fajrAdhan
           foreground: root.bar.foreground
           fontFamily: root.bar.fontFamily
           titleSize: Style.font.bodySmall
           onClicked: {
-            root.soundEnabled = !root.soundEnabled
+            root.fajrAdhan = !root.fajrAdhan
             root.saveSettings()
           }
+        }
+
+        Button {
+          visible: root.soundMaybePlaying
+          width: parent.width
+          text: "Stop sound"
+          foreground: root.bar.foreground
+          fontFamily: root.bar.fontFamily
+          onClicked: root.stopSound()
         }
 
         // Last of the switches: the only one that changes nothing but how the
