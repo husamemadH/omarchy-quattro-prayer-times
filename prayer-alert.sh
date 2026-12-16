@@ -47,8 +47,8 @@ play_sound() {
 }
 
 # The toast for an adhan stays up while it plays, so the stop button is there
-# for all of it: critical urgency, which the shell never times out, and closed
-# here once the player exits. Under Do Not Disturb the shell files the toast
+# for all of it: critical urgency, which the shell never times out, and taken
+# down here once the player exits. Under Do Not Disturb the shell files the toast
 # straight into history, but the adhan still plays -- it was asked for -- and
 # the popup's Stop sound button ends it.
 adhan_toast() {
@@ -60,10 +60,14 @@ adhan_toast() {
 
   while kill -0 "$toast" 2>/dev/null; do
     if ! kill -0 "$player" 2>/dev/null; then
+      # Closing it as its sender ends the wait below, but Omarchy keeps a
+      # card that is already on screen after its sender lets go, and a
+      # critical one never times out -- so take the card down as well.
       id=$(head -n1 "$out")
       [ -n "$id" ] && gdbus call --session --dest org.freedesktop.Notifications \
         --object-path /org/freedesktop/Notifications \
         --method org.freedesktop.Notifications.CloseNotification "$id" >/dev/null 2>&1
+      omarchy-notification-dismiss "$title" >/dev/null 2>&1
       break
     fi
     sleep 1
