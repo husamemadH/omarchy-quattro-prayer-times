@@ -31,10 +31,16 @@ it here moves the weather too. Worth doing if IP geolocation puts you in the
 wrong place, which it will behind a VPN.
 
 **Alerts** — a desktop notification as each prayer time lands, which clears
-itself after 8 seconds.
+itself after 8 seconds. With several monitors you still get one toast and one
+sound, not one per screen.
 
-**Sound** — a chime alongside the toast. Off leaves the notification silent.
-Hidden while Alerts is off, since it would control nothing.
+**Sound** — what plays with the toast: the adhan (the default), a short chime,
+or nothing. Picking one plays it, so you can choose by ear. While the adhan
+plays, the toast has a **Stop adhan** button, and the popup a **Stop sound**
+button. Hidden while Alerts is off, since it would control nothing.
+
+**Fajr adhan** — at Fajr, plays Fajr's own adhan (with *as-salatu khayrun min
+an-nawm*) instead of the regular one. Shown only when the adhan is picked.
 
 **Bar countdown** — paints the next prayer beside the icon (`Dhuhr in 1h 20m`)
 instead of keeping it on hover. It turns the bar's urgent colour with ten
@@ -52,10 +58,33 @@ Change it by editing `METHOD` in `prayer-fetch.sh`, or override per-run with
 [Aladhan docs](https://aladhan.com/calculation-methods) for method IDs.
 
 
-The chime is `paplay` on `/usr/share/sounds/freedesktop/stereo/bell.oga`.
-Point `soundPath` at any other file to change it — `ls
-/usr/share/sounds/freedesktop/stereo/` for what ships with freedesktop's
-sound theme.
+### The adhan
+
+The recordings (2.6 MB) aren't part of the plugin; they're downloaded only if
+you want them. The first time the widget loads it asks, in a notification. Say
+**Not now** and it won't ask again — until then (or if the download fails) the
+alert plays the chime. To get them later, pick the adhan under Sound and click
+the download line beneath it, or run:
+
+```
+~/.config/omarchy/plugins/local.prayer-times/prayer-adhan.sh install
+```
+
+`prayer-adhan.sh remove` deletes them again. They're kept in
+`~/.local/share/omarchy-prayer-times/sounds`, outside the plugin, so updates
+and reinstalls don't download them twice. Both are freely licensed (CC BY 3.0);
+the credits are in `CREDITS.md` in that folder:
+
+- **Madinah** — the adhan at the Prophet's Mosque, recorded by
+  [ejaz215](https://freesound.org/people/ejaz215/sounds/33937/)
+- **Fajr** — the Eid al-Fitr Fajr adhan at
+  [Malmö Mosque](https://commons.wikimedia.org/wiki/File:Eid_al-Fitr_Fajr_azan_at_Malm%C3%B6_Mosque_-_19_August_2012.webm),
+  Islamic Center Malmö
+
+The chime is freedesktop's `/usr/share/sounds/freedesktop/stereo/bell.oga`;
+change `CHIME_PATH` in `Model.js` to use another file — `ls
+/usr/share/sounds/freedesktop/stereo/` for what ships with freedesktop's sound
+theme.
 
 ## License
 
