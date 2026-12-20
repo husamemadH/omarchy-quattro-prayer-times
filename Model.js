@@ -57,10 +57,52 @@ function prayerKey(prayer) {
   return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate() + " " + prayer.name
 }
 
-// Widget preference file -> { alerts, sound, countdown, hanafiAsr }. Anything
-// missing or corrupt reads as its default, so a first run (or a file we can't
-// parse) still alerts. Older files carry fewer keys -- v1 has no `sound`, v2 no
-// `countdown`, v3 no `hanafiAsr` -- and each falls through to its default.
+// What plays with the toast. An adhan's `file` is relative to the folder
+// prayer-adhan.sh downloads the recordings into; until they are there the
+// alert plays the chime instead. The chime is freedesktop's bell, which every
+// Omarchy install already has.
+var SOUNDS = [
+  { value: "madinah", label: "Adhan · Madinah", file: "madinah.opus" },
+  { value: "chime",   label: "Chime",           file: "" },
+  { value: "off",     label: "Silent",          file: "" }
+]
+var DEFAULT_SOUND = "madinah"
+var CHIME_PATH = "/usr/share/sounds/freedesktop/stereo/bell.oga"
+// Fajr's adhan adds "as-salatu khayrun min an-nawm"; with fajrAdhan on it
+// replaces whichever adhan is picked, for Fajr only.
+var FAJR_FILE = "fajr.opus"
+
+function soundOption(value) {
+  for (var i = 0; i < SOUNDS.length; i++) {
+    if (SOUNDS[i].value === value) return SOUNDS[i]
+  }
+  return null
+}
+
+function isAdhan(value) {
+  var o = soundOption(value)
+  return !!(o && o.file)
+}
+
+// The file to play for `prayerName` under `sound`: absolute for the chime,
+// relative to the downloaded recordings for an adhan, "" for silence.
+function soundFile(sound, prayerName, fajrAdhan) {
+  if (sound === "chime") return CHIME_PATH
+  if (!isAdhan(sound)) return ""
+  if (prayerName === "Fajr" && fajrAdhan) return FAJR_FILE
+  return soundOption(sound).file
+}
+
+// Widget preference file -> { alerts, sound, fajrAdhan, countdown, hanafiAsr }.
+// Anything missing or corrupt reads as its default, so a first run (or a file
+// we can't parse) still alerts. Older files carry fewer keys -- v1 has no
+// `sound`, v2 no `countdown`, v3 no `hanafiAsr` -- and each falls through to
+// its default.
+//
+// `sound` was a boolean up to v4. false stays silent; true only ever meant
+// "the default sound" (the file is written whole, so it can't tell a choice
+// from an untouched default) and becomes today's default, the adhan -- which
+// still plays the chime until the recordings are downloaded.
 //
 // countdown defaults to false: the widget is built to sit among the wifi/sound
 // icons, so the bar label is something the user asks for rather than something
@@ -70,11 +112,13 @@ function prayerKey(prayer) {
 // when the caller says nothing, so an existing cache stays consistent with the
 // preference until the user says otherwise.
 function parseSettings(raw) {
-  var out = { alerts: true, sound: true, countdown: false, hanafiAsr: false }
+  var out = { alerts: true, sound: DEFAULT_SOUND, fajrAdhan: true, countdown: false, hanafiAsr: false }
   try {
     var data = JSON.parse(String(raw || "{}"))
     if (data && typeof data.alerts === "boolean") out.alerts = data.alerts
-    if (data && typeof data.sound === "boolean") out.sound = data.sound
+    if (data && data.sound === false) out.sound = "off"
+    if (data && typeof data.sound === "string" && soundOption(data.sound)) out.sound = data.sound
+    if (data && typeof data.fajrAdhan === "boolean") out.fajrAdhan = data.fajrAdhan
     if (data && typeof data.countdown === "boolean") out.countdown = data.countdown
     if (data && typeof data.hanafiAsr === "boolean") out.hanafiAsr = data.hanafiAsr
   } catch (e) {}
@@ -175,6 +219,13 @@ if (typeof module !== "undefined") {
     nextPrayer: nextPrayer,
     duePrayer: duePrayer,
     prayerKey: prayerKey,
+    SOUNDS: SOUNDS,
+    DEFAULT_SOUND: DEFAULT_SOUND,
+    CHIME_PATH: CHIME_PATH,
+    FAJR_FILE: FAJR_FILE,
+    soundOption: soundOption,
+    isAdhan: isAdhan,
+    soundFile: soundFile,
     parseSettings: parseSettings,
     asrArg: asrArg,
     formatTime12: formatTime12,
